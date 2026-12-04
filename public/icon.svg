@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="ttuBlueHeart" x1="60" y1="60" x2="290" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+    <linearGradient id="ttuPinkHeart" x1="190" y1="100" x2="440" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F472B6" />
+      <stop offset="100%" stop-color="#DB2777" />
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="116" fill="#FFFFFF" stroke="#F2DCE3" stroke-width="8" />
+  <g transform="translate(24 44) scale(3.9)">
+    <path
+      d="M46 89C44.5 89 43 88.4 41.8 87.3C24.4 71.7 12 59.8 12 41.8C12 28.4 22.3 18 35.4 18C42.9 18 49.7 21.7 54 27.6C58.3 21.7 65.1 18 72.6 18C85.7 18 96 28.4 96 41.8C96 59.8 83.6 71.7 66.2 87.3C65 88.4 63.5 89 62 89H46Z"
+      transform="translate(-10 -2)"
+      fill="url(#ttuBlueHeart)"
+    />
+    <path
+      d="M46 89C44.5 89 43 88.4 41.8 87.3C24.4 71.7 12 59.8 12 41.8C12 28.4 22.3 18 35.4 18C42.9 18 49.7 21.7 54 27.6C58.3 21.7 65.1 18 72.6 18C85.7 18 96 28.4 96 41.8C96 59.8 83.6 71.7 66.2 87.3C65 88.4 63.5 89 62 89H46Z"
+      transform="translate(14 8)"
+      fill="url(#ttuPinkHeart)"
+      stroke="#FFFFFF"
+      stroke-width="4.5"
+      stroke-linejoin="round"
+    />
+  </g>
+</svg>
