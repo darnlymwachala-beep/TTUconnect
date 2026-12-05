@@ -1,8 +1,22 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { initializeApp, getApps } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
-export const googleAuthProvider = new GoogleAuthProvider();
-googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+export const isFirebaseClientConfigured = Boolean(
+  firebaseConfig?.apiKey &&
+    firebaseConfig?.projectId &&
+    firebaseConfig?.authDomain
+);
+
+let authInstance: Auth | null = null;
+let googleProviderInstance: GoogleAuthProvider | null = null;
+
+if (isFirebaseClientConfigured) {
+  const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+  authInstance = getAuth(app);
+  googleProviderInstance = new GoogleAuthProvider();
+  googleProviderInstance.setCustomParameters({ prompt: 'select_account' });
+}
+
+export const auth = authInstance;
+export const googleAuthProvider = googleProviderInstance;

@@ -47,6 +47,8 @@ export function HomeView({
   const [stories, setStories] = useState<StoryItem[]>([]);
   const [posts, setPosts] = useState<SocialPostItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMorePosts, setHasMorePosts] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -55,6 +57,13 @@ export function HomeView({
   const [mediaType, setMediaType] = useState<'none' | 'image' | 'video'>('none');
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
+
+  // Duplicate-submit guards
+  const [reactingPostId, setReactingPostId] = useState<number | null>(null);
+  const [submittingCommentPostId, setSubmittingCommentPostId] = useState<number | null>(null);
+  const [sharingPostId, setSharingPostId] = useState<number | null>(null);
+  const [deletingPostId, setDeletingPostId] = useState<number | null>(null);
+  const [deletingStoryId, setDeletingStoryId] = useState<number | null>(null);
 
   // Story composer modal
   const [showStoryComposer, setShowStoryComposer] = useState(false);
@@ -75,23 +84,37 @@ export function HomeView({
   // Inspected profile modal
   const [viewedProfile, setViewedProfile] = useState<StudentProfile | null>(null);
 
-  async function loadFeed() {
+  async function loadFeed(appendOffset = 0) {
     setError(null);
+    if (appendOffset > 0) {
+      setLoadingMore(true);
+    }
     try {
-      const res = await apiRequest<{ stories: StoryItem[]; posts: SocialPostItem[] }>(
-        '/api/social/feed'
-      );
-      setStories(res.stories);
-      setPosts(res.posts);
+      const res = await apiRequest<{
+        stories: StoryItem[];
+        posts: SocialPostItem[];
+        hasMorePosts?: boolean;
+      }>(`/api/social/feed?limit=20&offset=${appendOffset}`);
+      if (appendOffset === 0) {
+        setStories(res.stories);
+        setPosts(res.posts);
+      } else {
+        setPosts((prev) => {
+          const seen = new Set(prev.map((p) => p.id));
+          return [...prev, ...res.posts.filter((p) => !seen.has(p.id))];
+        });
+      }
+      setHasMorePosts(Boolean(res.hasMorePosts));
     } catch (err: any) {
       setError(err.message || 'Unable to load campus feed.');
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }
 
   useEffect(() => {
-    loadFeed();
+    loadFeed(0);
   }, [wsTick]);
 
   async function handleSelectPostMedia(file: File | null, target: 'post' | 'story') {
@@ -217,12 +240,16 @@ export function HomeView({
   }
 
   async function handleDeleteStory(storyId: number) {
+    if (deletingStoryId === storyId) return;
+    setDeletingStoryId(storyId);
     try {
       await apiRequest(`/api/social/stories/${storyId}`, { method: 'DELETE' });
       setActiveStoryIndex(null);
-      await loadFeed();
+      await loadFeed(0);
     } catch (err: any) {
       setError(err.message || 'Unable to delete story.');
+    } finally {
+      setDeletingStoryId(null);
     }
   }
 
@@ -230,53 +257,69 @@ export function HomeView({
     postId: number,
     reactionType: 'like' | 'love' | 'spark' | 'laugh' | 'clap'
   ) {
+    if (reactingPostId === postId) return;
     setReactionPickerPostId(null);
+    setReactingPostId(postId);
     try {
       await apiRequest(`/api/social/posts/${postId}/react`, {
         method: 'POST',
         body: JSON.stringify({ reactionType }),
       });
-      await loadFeed();
+      await loadFeed(0);
     } catch (err: any) {
       setError(err.message || 'Unable to react.');
+    } finally {
+      setReactingPostId(null);
     }
   }
 
   async function handleAddComment(e: React.FormEvent, postId: number) {
     e.preventDefault();
+    if (submittingCommentPostId === postId) return;
     const body = (commentDraftByPost[postId] || '').trim();
     if (!body) return;
+    setSubmittingCommentPostId(postId);
     try {
       await apiRequest(`/api/social/posts/${postId}/comments`, {
         method: 'POST',
         body: JSON.stringify({ body }),
       });
       setCommentDraftByPost((prev) => ({ ...prev, [postId]: '' }));
-      await loadFeed();
+      await loadFeed(0);
     } catch (err: any) {
       setError(err.message || 'Unable to post comment.');
+    } finally {
+      setSubmittingCommentPostId(null);
     }
   }
 
   async function handleSharePost(postId: number) {
+    if (sharingPostId === postId) return;
+    setSharingPostId(postId);
     try {
       await apiRequest(`/api/social/posts/${postId}/share`, {
         method: 'POST',
         body: JSON.stringify({}),
       });
-      await loadFeed();
+      await loadFeed(0);
       setFeedback('Shared to your campus feed.');
     } catch (err: any) {
       setError(err.message || 'Unable to share post.');
+    } finally {
+      setSharingPostId(null);
     }
   }
 
   async function handleDeletePost(postId: number) {
+    if (deletingPostId === postId) return;
+    setDeletingPostId(postId);
     try {
       await apiRequest(`/api/social/posts/${postId}`, { method: 'DELETE' });
-      await loadFeed();
+      await loadFeed(0);
     } catch (err: any) {
       setError(err.message || 'Unable to delete post.');
+    } finally {
+      setDeletingPostId(null);
     }
   }
 
@@ -361,6 +404,8 @@ export function HomeView({
                     <img
                       src={story.mediaUrl}
                       alt={story.author.displayName}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover rounded-[10px]"
                     />
                   ) : (
@@ -517,9 +562,10 @@ export function HomeView({
                   {isMine && (
                     <button
                       type="button"
+                      disabled={deletingPostId === post.id}
                       onClick={() => handleDeletePost(post.id)}
                       aria-label="Delete post"
-                      className="min-w-[38px] min-h-[38px] rounded-xl text-[#8A737B] hover:text-[#DC2626] flex items-center justify-center"
+                      className="min-w-[38px] min-h-[38px] rounded-xl text-[#8A737B] hover:text-[#DC2626] flex items-center justify-center disabled:opacity-50"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -539,6 +585,8 @@ export function HomeView({
                     <img
                       src={post.mediaUrl}
                       alt={`Post by ${post.author.displayName}`}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full max-h-[460px] object-cover"
                     />
@@ -579,6 +627,8 @@ export function HomeView({
                       <img
                         src={post.sharedPost.mediaUrl}
                         alt="Shared update"
+                        loading="lazy"
+                        decoding="async"
                         className="w-full max-h-60 object-cover"
                       />
                     )}
@@ -591,8 +641,9 @@ export function HomeView({
                     <div className="relative">
                       <button
                         type="button"
+                        disabled={reactingPostId === post.id}
                         onClick={() => handleReact(post.id, (post.myReaction as any) || 'like')}
-                        className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                        className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
                           post.myReaction
                             ? 'bg-[#FCE7F3] text-[#7A1230]'
                             : 'text-[#5C474E] hover:bg-[#FFF7F9]'
@@ -621,6 +672,7 @@ export function HomeView({
                             <button
                               key={rx.key}
                               type="button"
+                              disabled={reactingPostId === post.id}
                               onClick={() => handleReact(post.id, rx.key)}
                               className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
                                 post.myReaction === rx.key
@@ -651,8 +703,9 @@ export function HomeView({
 
                   <button
                     type="button"
+                    disabled={sharingPostId === post.id}
                     onClick={() => handleSharePost(post.id)}
-                    className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-[#5C474E] hover:bg-[#FFF7F9] inline-flex items-center gap-1.5"
+                    className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-[#5C474E] hover:bg-[#FFF7F9] inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <Share2 className="w-4 h-4" />
                     <span className="tabular-nums">
@@ -705,9 +758,13 @@ export function HomeView({
                         />
                         <button
                           type="submit"
-                          className="min-h-[40px] px-3.5 rounded-xl bg-[#7A1230] text-white text-xs font-semibold"
+                          disabled={
+                            submittingCommentPostId === post.id ||
+                            !(commentDraftByPost[post.id] || '').trim()
+                          }
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[#7A1230] text-white text-xs font-semibold disabled:opacity-50"
                         >
-                          Reply
+                          {submittingCommentPostId === post.id ? 'Sending...' : 'Reply'}
                         </button>
                       </form>
                     )}
@@ -716,6 +773,19 @@ export function HomeView({
               </article>
             );
           })}
+
+          {hasMorePosts && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => loadFeed(posts.length)}
+                className="min-h-[44px] px-6 rounded-2xl border border-[#E7C9D2] bg-white hover:border-[#7A1230] text-xs font-semibold text-[#7A1230] disabled:opacity-50"
+              >
+                {loadingMore ? 'Loading more updates...' : 'Load more campus updates'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

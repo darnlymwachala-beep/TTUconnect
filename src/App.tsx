@@ -8,7 +8,13 @@ import {
   User,
   LogOut,
 } from 'lucide-react';
-import { ApiError, apiRequest, getMemoryAuthToken, setMemoryAuthToken } from './lib/api';
+import {
+  ApiError,
+  apiRequest,
+  buildWsUrl,
+  getMemoryAuthToken,
+  setMemoryAuthToken,
+} from './lib/api';
 import {
   CallSignalPacket,
   IncomingLikeItem,
@@ -207,10 +213,7 @@ export default function App() {
     if (!user) return;
     const token = getMemoryAuthToken();
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = token
-      ? `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`
-      : `${proto}//${window.location.host}/ws`;
+    const wsUrl = buildWsUrl(token);
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let closedByCleanup = false;

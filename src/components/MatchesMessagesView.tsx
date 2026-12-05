@@ -92,11 +92,15 @@ export function MatchesMessagesView({
   const recordDurationRef = useRef<number>(0);
   const cancelRecordingFlagRef = useRef(false);
 
-  // Report modal
+  // Report modal & loading guards
   const [reportMessageId, setReportMessageId] = useState<number | undefined>(undefined);
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportReason, setReportReason] = useState('Harassment or abusive message');
   const [reportDetails, setReportDetails] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
+  const [blockingPartner, setBlockingPartner] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const skipAutoScrollRef = useRef(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -125,7 +129,7 @@ export function MatchesMessagesView({
     setError(null);
     try {
       const [res] = await Promise.all([
-        apiRequest<ConversationDetail>(`/api/conversations/${convId}`),
+        apiRequest<ConversationDetail>(`/api/conversations/${convId}?limit=100`),
         loadCallHistory(convId),
       ]);
       setDetail(res);
@@ -138,6 +142,34 @@ export function MatchesMessagesView({
       setError(err.message || 'Unable to load conversation.');
     } finally {
       setLoadingChat(false);
+    }
+  }
+
+  async function loadOlderMessages() {
+    if (!selectedConversationId || !detail || loadingOlder || !detail.hasMoreMessages) return;
+    const oldest = detail.messages[0];
+    if (!oldest) return;
+    setLoadingOlder(true);
+    setError(null);
+    try {
+      const res = await apiRequest<ConversationDetail>(
+        `/api/conversations/${selectedConversationId}?limit=100&beforeId=${oldest.id}`
+      );
+      skipAutoScrollRef.current = true;
+      setDetail((prev) => {
+        if (!prev) return res;
+        const existingIds = new Set(prev.messages.map((m) => m.id));
+        const older = res.messages.filter((m) => !existingIds.has(m.id));
+        return {
+          ...prev,
+          messages: [...older, ...prev.messages],
+          hasMoreMessages: res.hasMoreMessages,
+        };
+      });
+    } catch (err: any) {
+      setError(err.message || 'Unable to load older messages.');
+    } finally {
+      setLoadingOlder(false);
     }
   }
 
@@ -164,6 +196,10 @@ export function MatchesMessagesView({
   }, [selectedConversationId, wsTick, callRefreshTick]);
 
   useEffect(() => {
+    if (skipAutoScrollRef.current) {
+      skipAutoScrollRef.current = false;
+      return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [detail?.messages.length]);
 
@@ -459,7 +495,8 @@ export function MatchesMessagesView({
   }
 
   async function handleBlockPartner() {
-    if (!detail?.partner) return;
+    if (!detail?.partner || blockingPartner) return;
+    setBlockingPartner(true);
     try {
       await apiRequest('/api/safety/block', {
         method: 'POST',
@@ -469,12 +506,15 @@ export function MatchesMessagesView({
       await loadMatches();
     } catch (err: any) {
       setError(err.message || 'Unable to block user.');
+    } finally {
+      setBlockingPartner(false);
     }
   }
 
   async function handleSubmitReport(e: React.FormEvent) {
     e.preventDefault();
-    if (!detail?.partner) return;
+    if (!detail?.partner || submittingReport) return;
+    setSubmittingReport(true);
     try {
       await apiRequest('/api/safety/report', {
         method: 'POST',
@@ -491,6 +531,8 @@ export function MatchesMessagesView({
       setReportDetails('');
     } catch (err: any) {
       setError(err.message || 'Unable to submit report.');
+    } finally {
+      setSubmittingReport(false);
     }
   }
 
@@ -792,6 +834,18 @@ export function MatchesMessagesView({
 
             {/* Message History */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-white">
+              {detail.hasMoreMessages && detail.messages.length > 0 && (
+                <div className="flex justify-center pb-1">
+                  <button
+                    type="button"
+                    disabled={loadingOlder}
+                    onClick={loadOlderMessages}
+                    className="min-h-[36px] px-4 rounded-xl border border-[#E7C9D2] bg-[#FFF9FA] hover:border-[#7A1230] text-xs font-semibold text-[#7A1230] disabled:opacity-50"
+                  >
+                    {loadingOlder ? 'Loading older messages...' : 'Load older messages'}
+                  </button>
+                </div>
+              )}
               {detail.messages.length === 0 ? (
                 <p className="text-center text-xs text-[#8A737B] py-8">
                   No messages yet. Start your conversation with up to 5 free messages!
@@ -1163,9 +1217,10 @@ export function MatchesMessagesView({
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[44px] rounded-xl bg-[#7A1230] text-white text-sm font-semibold"
+                disabled={submittingReport}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#7A1230] text-white text-sm font-semibold disabled:opacity-50"
               >
-                Submit Free Report
+                {submittingReport ? 'Submitting...' : 'Submit Free Report'}
               </button>
             </div>
           </form>

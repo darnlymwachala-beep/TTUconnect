@@ -208,6 +208,7 @@ export interface ConversationDetail {
   };
   messagingState: MessagingState;
   messages: PrivateMessage[];
+  hasMoreMessages?: boolean;
 }
 
 export interface PaymentTransaction {

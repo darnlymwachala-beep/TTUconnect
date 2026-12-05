@@ -227,8 +227,18 @@ router.put('/me', requireAuth, async (req: AuthRequest, res) => {
       .limit(1);
 
     const nextFullName = d.fullName?.trim() || userRow?.fullName || d.displayName.trim();
-    const nextUniversity =
-      d.university?.trim() || verRow?.university || 'Taita Taveta University';
+    const rawUni = d.university?.trim() || verRow?.university || 'Taita Taveta University';
+    const uniLower = rawUni.toLowerCase().replace(/\s+/g, ' ');
+    if (
+      uniLower !== 'taita taveta university' &&
+      uniLower !== 'taita taveta university (ttu)' &&
+      uniLower !== 'ttu'
+    ) {
+      return res.status(403).json({
+        error: 'TTU Connect profiles are restricted to Taita Taveta University students.',
+      });
+    }
+    const nextUniversity = 'Taita Taveta University';
     const settings = await getPlatformSettings();
 
     const completeness = checkRegistrationCompleteness({

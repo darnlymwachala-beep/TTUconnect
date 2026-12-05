@@ -45,6 +45,14 @@ async function getBlockedUserSet(myId: number): Promise<Set<number>> {
 router.get('/feed', requireAuth, async (req: AuthRequest, res) => {
   try {
     const myId = req.currentUser!.id;
+    const rawLimit = Number(req.query.limit ?? 20);
+    const rawOffset = Number(req.query.offset ?? 0);
+    const postLimit = Number.isFinite(rawLimit)
+      ? Math.min(50, Math.max(1, Math.floor(rawLimit)))
+      : 20;
+    const postOffset = Number.isFinite(rawOffset)
+      ? Math.max(0, Math.floor(rawOffset))
+      : 0;
     const blockedIds = await getBlockedUserSet(myId);
     const now = new Date();
 
@@ -102,7 +110,7 @@ router.get('/feed', requireAuth, async (req: AuthRequest, res) => {
       author: formatPublicProfile(r.profile),
     }));
 
-    // 2. Load posts feed
+    // 2. Load posts feed (paginated)
     const postRows = await db
       .select({
         post: posts,
@@ -117,10 +125,13 @@ router.get('/feed', requireAuth, async (req: AuthRequest, res) => {
           eq(users.verificationStatus, 'verified')
         )
       )
-      .orderBy(desc(posts.createdAt))
-      .limit(60);
+      .orderBy(desc(posts.createdAt), desc(posts.id))
+      .limit(postLimit + 1)
+      .offset(postOffset);
 
-    const visiblePosts = postRows.filter((r) => !blockedIds.has(r.post.userId));
+    const hasMorePosts = postRows.length > postLimit;
+    const pagedPostRows = hasMorePosts ? postRows.slice(0, postLimit) : postRows;
+    const visiblePosts = pagedPostRows.filter((r) => !blockedIds.has(r.post.userId));
     const postIds = visiblePosts.map((p) => p.post.id);
 
     const reactionsByPost = new Map<
@@ -246,6 +257,7 @@ router.get('/feed', requireAuth, async (req: AuthRequest, res) => {
     return res.json({
       stories: formattedStories,
       posts: formattedPosts,
+      hasMorePosts,
     });
   } catch (err) {
     console.error('Social feed error:', err);

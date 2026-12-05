@@ -26,6 +26,7 @@ import {
   checkRegistrationCompleteness,
   isAdult18Plus,
   validateProfilePhotos,
+  validateTtuMembership,
 } from '../domain.ts';
 import {
   AuthRequest,
@@ -169,6 +170,15 @@ router.post('/register', authLimiter, async (req, res) => {
       });
     }
 
+    const ttuCheck = validateTtuMembership({
+      university: data.university,
+      registrationNumber: data.registrationNumber,
+      institutionalEmail: data.institutionalEmail,
+    });
+    if (!ttuCheck.valid) {
+      return res.status(403).json({ error: ttuCheck.error });
+    }
+
     // Validate submitted photos (if any were uploaded; valid 1..5 required for auto-approval)
     let sanitizedPhotos: string[] = [];
     if (data.photos && data.photos.length > 0) {
@@ -180,7 +190,7 @@ router.post('/register', authLimiter, async (req, res) => {
     }
 
     const emailNormalized = data.email.trim().toLowerCase();
-    const regNumNormalized = data.registrationNumber.trim().toUpperCase();
+    const regNumNormalized = ttuCheck.normalizedRegNumber;
     const fullNameLower = data.fullName.trim().toLowerCase();
 
     const existing = await db
@@ -269,9 +279,9 @@ router.post('/register', authLimiter, async (req, res) => {
 
       await tx.insert(studentVerifications).values({
         userId: user.id,
-        university: data.university.trim(),
+        university: ttuCheck.normalizedUniversity,
         registrationNumber: regNumNormalized,
-        institutionalEmail: data.institutionalEmail?.trim().toLowerCase() || null,
+        institutionalEmail: ttuCheck.normalizedInstitutionalEmail,
         schoolOrFaculty: data.schoolOrFaculty.trim(),
         course: data.course.trim(),
         yearOfStudy: data.yearOfStudy,
@@ -404,6 +414,12 @@ router.post('/google', authLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Invalid Google sign-in payload.' });
     }
 
+    if (!adminAuth) {
+      return res.status(503).json({
+        error: 'Google Sign-In is not configured on this server. Please sign in with email and password.',
+      });
+    }
+
     const decoded = await adminAuth.verifyIdToken(parsed.data.idToken);
     const emailNormalized = (decoded.email || '').trim().toLowerCase();
     if (!emailNormalized) {
@@ -460,6 +476,15 @@ router.post('/google', authLimiter, async (req, res) => {
       });
     }
 
+    const ttuCheck = validateTtuMembership({
+      university: ob.university,
+      registrationNumber: ob.registrationNumber,
+      institutionalEmail: ob.institutionalEmail,
+    });
+    if (!ttuCheck.valid) {
+      return res.status(403).json({ error: ttuCheck.error });
+    }
+
     let sanitizedPhotos: string[] = [];
     if (ob.photos && ob.photos.length > 0) {
       const photoCheck = validateProfilePhotos(ob.photos);
@@ -469,7 +494,7 @@ router.post('/google', authLimiter, async (req, res) => {
       sanitizedPhotos = photoCheck.sanitized;
     }
 
-    const obRegNormalized = ob.registrationNumber.trim().toUpperCase();
+    const obRegNormalized = ttuCheck.normalizedRegNumber;
     const existingReg = await db
       .select({ id: studentVerifications.id })
       .from(studentVerifications)
@@ -521,9 +546,9 @@ router.post('/google', authLimiter, async (req, res) => {
 
       await tx.insert(studentVerifications).values({
         userId: user.id,
-        university: ob.university.trim(),
+        university: ttuCheck.normalizedUniversity,
         registrationNumber: obRegNormalized,
-        institutionalEmail: ob.institutionalEmail?.trim().toLowerCase() || null,
+        institutionalEmail: ttuCheck.normalizedInstitutionalEmail,
         schoolOrFaculty: ob.schoolOrFaculty.trim(),
         course: ob.course.trim(),
         yearOfStudy: ob.yearOfStudy,

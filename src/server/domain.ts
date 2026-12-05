@@ -7,6 +7,78 @@ export const KCB_ACCOUNT_NUMBER = '1356332528';
 export const MIN_PROFILE_PHOTOS = 1;
 export const MAX_PROFILE_PHOTOS = 5;
 
+const TTU_REG_NUMBER_REGEX =
+  /^((TU\d{2}|TTU)-)?[A-Z]{2,4}\d{2,4}[-/]\d{3,5}\/(19|20)\d{2}$/;
+
+export function validateTtuMembership(input: {
+  university?: string | null;
+  registrationNumber: string;
+  institutionalEmail?: string | null;
+}): {
+  valid: boolean;
+  normalizedUniversity: string;
+  normalizedRegNumber: string;
+  normalizedInstitutionalEmail: string | null;
+  error?: string;
+} {
+  const rawUni = (input.university || 'Taita Taveta University').trim();
+  const uniLower = rawUni.toLowerCase().replace(/\s+/g, ' ');
+  const isTtuUni =
+    uniLower === 'taita taveta university' ||
+    uniLower === 'taita taveta university (ttu)' ||
+    uniLower === 'ttu';
+
+  if (!isTtuUni) {
+    return {
+      valid: false,
+      normalizedUniversity: rawUni,
+      normalizedRegNumber: input.registrationNumber.trim().toUpperCase(),
+      normalizedInstitutionalEmail: null,
+      error:
+        'TTU Connect is exclusively for Taita Taveta University (TTU) students.',
+    };
+  }
+
+  const normalizedReg = input.registrationNumber
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+
+  if (!TTU_REG_NUMBER_REGEX.test(normalizedReg)) {
+    return {
+      valid: false,
+      normalizedUniversity: 'Taita Taveta University',
+      normalizedRegNumber: normalizedReg,
+      normalizedInstitutionalEmail: null,
+      error:
+        'Enter a valid TTU admission/registration number (e.g. TU01-SC211-0123/2023 or BE212-1797/2026).',
+    };
+  }
+
+  const instEmail = (input.institutionalEmail || '').trim().toLowerCase();
+  if (
+    instEmail &&
+    !instEmail.endsWith('@ttu.ac.ke') &&
+    !instEmail.endsWith('@students.ttu.ac.ke')
+  ) {
+    return {
+      valid: false,
+      normalizedUniversity: 'Taita Taveta University',
+      normalizedRegNumber: normalizedReg,
+      normalizedInstitutionalEmail: instEmail,
+      error:
+        'Institutional email must be a valid @ttu.ac.ke or @students.ttu.ac.ke address.',
+    };
+  }
+
+  return {
+    valid: true,
+    normalizedUniversity: 'Taita Taveta University',
+    normalizedRegNumber: normalizedReg,
+    normalizedInstitutionalEmail: instEmail || null,
+  };
+}
+
 export function calculateAge(dateOfBirth: string, referenceDate = new Date()): number {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOfBirth.trim());
   if (!match) {

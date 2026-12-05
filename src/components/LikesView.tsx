@@ -190,6 +190,8 @@ export function LikesView({
                   <img
                     src={profile.avatarUrl}
                     alt={profile.displayName}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                   />

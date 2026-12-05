@@ -23,6 +23,7 @@ import {
   validateSafeAudioDataUrl,
   validateSafeImageUrl,
   validateSafeVideoDataUrl,
+  validateTtuMembership,
   verifyKcbBuniSignature,
 } from '../src/server/domain.ts';
 import { buildIceServersConfig } from '../src/server/routes/calls.ts';
@@ -117,6 +118,47 @@ describe('TTU Connect Authentication, Age & Photo Gallery Rules', () => {
     });
     expect(incomplete.complete).toBe(false);
     expect(incomplete.missingFields).toContain('profilePhotograph');
+  });
+
+  it('enforces TTU-only university, admission formats, and optional institutional email domains', () => {
+    const tuFormat = validateTtuMembership({
+      university: 'Taita Taveta University',
+      registrationNumber: ' tu01-sc211-0123/2023 ',
+      institutionalEmail: 'amara@students.ttu.ac.ke',
+    });
+    expect(tuFormat.valid).toBe(true);
+    expect(tuFormat.normalizedUniversity).toBe('Taita Taveta University');
+    expect(tuFormat.normalizedRegNumber).toBe('TU01-SC211-0123/2023');
+
+    const beFormat = validateTtuMembership({
+      university: 'TTU',
+      registrationNumber: 'BE212-1797/2026',
+      institutionalEmail: 'staff@ttu.ac.ke',
+    });
+    expect(beFormat.valid).toBe(true);
+    expect(beFormat.normalizedUniversity).toBe('Taita Taveta University');
+
+    expect(
+      validateTtuMembership({
+        university: 'University of Nairobi',
+        registrationNumber: 'TU01-SC211-0123/2023',
+      }).valid
+    ).toBe(false);
+
+    expect(
+      validateTtuMembership({
+        university: 'Taita Taveta University',
+        registrationNumber: '12345',
+      }).valid
+    ).toBe(false);
+
+    expect(
+      validateTtuMembership({
+        university: 'Taita Taveta University',
+        registrationNumber: 'TU01-SC211-0123/2023',
+        institutionalEmail: 'student@gmail.com',
+      }).valid
+    ).toBe(false);
   });
 });
 

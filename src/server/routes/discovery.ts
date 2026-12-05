@@ -65,11 +65,33 @@ router.get('/', requireAuth, requireVerifiedStudent, async (req: AuthRequest, re
       typeof req.query.interest === 'string' ? req.query.interest.trim().toLowerCase() : '';
     const preferenceFilter =
       typeof req.query.preference === 'string' ? req.query.preference.trim().toLowerCase() : '';
+    const rawLimit = Number(req.query.limit ?? 25);
+    const rawOffset = Number(req.query.offset ?? 0);
+    const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.floor(rawLimit))) : 25;
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
 
-    const blockRows = await db
-      .select({ blockerId: blocks.blockerId, blockedUserId: blocks.blockedUserId })
-      .from(blocks)
-      .where(or(eq(blocks.blockerId, myId), eq(blocks.blockedUserId, myId)));
+    const [blockRows, myLikes, candidates] = await Promise.all([
+      db
+        .select({ blockerId: blocks.blockerId, blockedUserId: blocks.blockedUserId })
+        .from(blocks)
+        .where(or(eq(blocks.blockerId, myId), eq(blocks.blockedUserId, myId))),
+      db
+        .select({ toUserId: likes.toUserId })
+        .from(likes)
+        .where(eq(likes.fromUserId, myId)),
+      db
+        .select({ profile: profiles, user: users })
+        .from(profiles)
+        .innerJoin(users, eq(profiles.userId, users.id))
+        .where(
+          and(
+            ne(users.id, myId),
+            eq(users.status, 'active'),
+            eq(users.verificationStatus, 'verified'),
+            eq(profiles.isDiscoverable, true)
+          )
+        ),
+    ]);
 
     const blockedIds = new Set<number>();
     for (const b of blockRows) {
@@ -77,24 +99,7 @@ router.get('/', requireAuth, requireVerifiedStudent, async (req: AuthRequest, re
       if (b.blockedUserId === myId) blockedIds.add(b.blockerId);
     }
 
-    const myLikes = await db
-      .select({ toUserId: likes.toUserId })
-      .from(likes)
-      .where(eq(likes.fromUserId, myId));
     const respondedIds = new Set<number>(myLikes.map((l) => l.toUserId));
-
-    const candidates = await db
-      .select({ profile: profiles, user: users })
-      .from(profiles)
-      .innerJoin(users, eq(profiles.userId, users.id))
-      .where(
-        and(
-          ne(users.id, myId),
-          eq(users.status, 'active'),
-          eq(users.verificationStatus, 'verified'),
-          eq(profiles.isDiscoverable, true)
-        )
-      );
 
     const visible = candidates
       .filter(({ user, profile }) => {
@@ -122,7 +127,13 @@ router.get('/', requireAuth, requireVerifiedStudent, async (req: AuthRequest, re
       })
       .map(({ profile }) => formatPublicProfile(profile));
 
-    return res.json({ profiles: visible });
+    const page = visible.slice(offset, offset + limit);
+
+    return res.json({
+      profiles: page,
+      totalCount: visible.length,
+      hasMore: offset + page.length < visible.length,
+    });
   } catch (err) {
     console.error('Discovery feed error:', err);
     return res.status(500).json({ error: 'Unable to load discovery feed.' });

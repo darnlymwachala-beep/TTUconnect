@@ -1,6 +1,7 @@
 import { relations } from 'drizzle-orm';
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -29,15 +30,22 @@ export const users = pgTable('users', {
 });
 
 // 2. Sessions
-export const sessions = pgTable('sessions', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  tokenHash: text('token_hash').notNull().unique(),
-  expiresAt: timestamp('expires_at').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('sessions_user_id_idx').on(table.userId),
+    index('sessions_expires_at_idx').on(table.expiresAt),
+  ]
+);
 
 // 3. Password Resets
 export const passwordResets = pgTable('password_resets', {
@@ -124,6 +132,7 @@ export const likes = pgTable(
   },
   (table) => [
     uniqueIndex('likes_from_to_unique_idx').on(table.fromUserId, table.toUserId),
+    index('likes_to_user_decision_idx').on(table.toUserId, table.decision),
   ]
 );
 
@@ -147,52 +156,70 @@ export const matches = pgTable(
       table.userLowId,
       table.userHighId
     ),
+    index('matches_status_created_idx').on(table.status, table.createdAt),
   ]
 );
 
 // 8. Conversations
-export const conversations = pgTable('conversations', {
-  id: serial('id').primaryKey(),
-  matchId: integer('match_id')
-    .references(() => matches.id, { onDelete: 'cascade' })
-    .notNull()
-    .unique(),
-  userLowId: integer('user_low_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  userHighId: integer('user_high_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  freeMessagesUsed: integer('free_messages_used').notNull().default(0),
-  freeQuotaLimit: integer('free_quota_limit').notNull().default(5),
-  isPermanentlyUnlocked: boolean('is_permanently_unlocked')
-    .notNull()
-    .default(false),
-  unlockedByUserId: integer('unlocked_by_user_id').references(() => users.id, {
-    onDelete: 'set null',
-  }),
-  unlockedAt: timestamp('unlocked_at'),
-  lastMessageAt: timestamp('last_message_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: serial('id').primaryKey(),
+    matchId: integer('match_id')
+      .references(() => matches.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    userLowId: integer('user_low_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    userHighId: integer('user_high_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    freeMessagesUsed: integer('free_messages_used').notNull().default(0),
+    freeQuotaLimit: integer('free_quota_limit').notNull().default(5),
+    isPermanentlyUnlocked: boolean('is_permanently_unlocked')
+      .notNull()
+      .default(false),
+    unlockedByUserId: integer('unlocked_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    unlockedAt: timestamp('unlocked_at'),
+    lastMessageAt: timestamp('last_message_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('conversations_users_idx').on(table.userLowId, table.userHighId),
+  ]
+);
 
 // 9. Messages
-export const messages = pgTable('messages', {
-  id: serial('id').primaryKey(),
-  conversationId: integer('conversation_id')
-    .references(() => conversations.id, { onDelete: 'cascade' })
-    .notNull(),
-  senderId: integer('sender_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  messageType: text('message_type').notNull().default('text'), // 'text' | 'audio'
-  body: text('body').notNull(),
-  audioDataUrl: text('audio_data_url'),
-  audioDurationSec: integer('audio_duration_sec'),
-  deliveryStatus: text('delivery_status').notNull().default('sent'), // 'sent' | 'delivered' | 'read'
-  readAt: timestamp('read_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const messages = pgTable(
+  'messages',
+  {
+    id: serial('id').primaryKey(),
+    conversationId: integer('conversation_id')
+      .references(() => conversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    senderId: integer('sender_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    messageType: text('message_type').notNull().default('text'), // 'text' | 'audio'
+    body: text('body').notNull(),
+    audioDataUrl: text('audio_data_url'),
+    audioDurationSec: integer('audio_duration_sec'),
+    deliveryStatus: text('delivery_status').notNull().default('sent'), // 'sent' | 'delivered' | 'read'
+    readAt: timestamp('read_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('messages_conv_created_idx').on(table.conversationId, table.createdAt),
+    index('messages_conv_sender_status_idx').on(
+      table.conversationId,
+      table.senderId,
+      table.deliveryStatus
+    ),
+  ]
+);
 
 // 10. Participant Message Counters
 export const participantMessageCounters = pgTable(
@@ -219,44 +246,51 @@ export const participantMessageCounters = pgTable(
 );
 
 // 11. Payment Transactions
-export const paymentTransactions = pgTable('payment_transactions', {
-  id: serial('id').primaryKey(),
-  reference: text('reference').notNull().unique(),
-  provider: text('provider').notNull().default('kcb_buni_ipn'), // 'kcb_buni_ipn' | 'daraja_stk'
-  paybillNumber: text('paybill_number').notNull().default('522522'),
-  accountNumber: text('account_number'),
-  submittedReceiptCode: text('submitted_receipt_code'),
-  payerPhone: text('payer_phone'),
-  merchantRequestId: text('merchant_request_id'),
-  checkoutRequestId: text('checkout_request_id').unique(),
-  mpesaReceiptNumber: text('mpesa_receipt_number').unique(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  matchId: integer('match_id')
-    .references(() => matches.id, { onDelete: 'cascade' })
-    .notNull(),
-  conversationId: integer('conversation_id')
-    .references(() => conversations.id, { onDelete: 'cascade' })
-    .notNull(),
-  userLowId: integer('user_low_id').notNull(),
-  userHighId: integer('user_high_id').notNull(),
-  amountKes: integer('amount_kes').notNull(),
-  phoneNumberMasked: text('phone_number_masked').notNull(),
-  environment: text('environment').notNull(), // 'sandbox' | 'production'
-  status: text('status').notNull().default('pending'), // 'pending' | 'completed' | 'failed' | 'cancelled' | 'refunded'
-  resultCode: integer('result_code'),
-  resultDesc: text('result_desc'),
-  callbackPayload: jsonb('callback_payload').$type<Record<string, unknown>>(),
-  refundReason: text('refund_reason'),
-  refundedBy: integer('refunded_by').references(() => users.id, {
-    onDelete: 'set null',
-  }),
-  refundedAt: timestamp('refunded_at'),
-  verifiedAt: timestamp('verified_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+export const paymentTransactions = pgTable(
+  'payment_transactions',
+  {
+    id: serial('id').primaryKey(),
+    reference: text('reference').notNull().unique(),
+    provider: text('provider').notNull().default('kcb_buni_ipn'), // 'kcb_buni_ipn' | 'daraja_stk'
+    paybillNumber: text('paybill_number').notNull().default('522522'),
+    accountNumber: text('account_number'),
+    submittedReceiptCode: text('submitted_receipt_code'),
+    payerPhone: text('payer_phone'),
+    merchantRequestId: text('merchant_request_id'),
+    checkoutRequestId: text('checkout_request_id').unique(),
+    mpesaReceiptNumber: text('mpesa_receipt_number').unique(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    matchId: integer('match_id')
+      .references(() => matches.id, { onDelete: 'cascade' })
+      .notNull(),
+    conversationId: integer('conversation_id')
+      .references(() => conversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    userLowId: integer('user_low_id').notNull(),
+    userHighId: integer('user_high_id').notNull(),
+    amountKes: integer('amount_kes').notNull(),
+    phoneNumberMasked: text('phone_number_masked').notNull(),
+    environment: text('environment').notNull(), // 'sandbox' | 'production'
+    status: text('status').notNull().default('pending'), // 'pending' | 'completed' | 'failed' | 'cancelled' | 'refunded'
+    resultCode: integer('result_code'),
+    resultDesc: text('result_desc'),
+    callbackPayload: jsonb('callback_payload').$type<Record<string, unknown>>(),
+    refundReason: text('refund_reason'),
+    refundedBy: integer('refunded_by').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    refundedAt: timestamp('refunded_at'),
+    verifiedAt: timestamp('verified_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('payment_tx_user_status_idx').on(table.userId, table.status),
+    index('payment_tx_conv_user_idx').on(table.conversationId, table.userId),
+  ]
+);
 
 // 12. KCB BUNI IPN Events (Idempotent webhook ledger & reconciliation)
 export const kcbIpnEvents = pgTable('kcb_ipn_events', {
@@ -323,18 +357,28 @@ export const paymentEntitlements = pgTable(
 );
 
 // 14. Notifications
-export const notifications = pgTable('notifications', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  type: text('type').notNull(), // 'new_match' | 'new_message' | 'payment_confirmed' | 'payment_failed' | 'conversation_unlocked' | 'account_verified' | 'account_rejected'
-  title: text('title').notNull(),
-  body: text('body').notNull(),
-  relatedEntityId: integer('related_entity_id'),
-  isRead: boolean('is_read').notNull().default(false),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    type: text('type').notNull(), // 'new_match' | 'new_message' | 'payment_confirmed' | 'payment_failed' | 'conversation_unlocked' | 'account_verified' | 'account_rejected'
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    relatedEntityId: integer('related_entity_id'),
+    isRead: boolean('is_read').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('notifications_user_read_created_idx').on(
+      table.userId,
+      table.isRead,
+      table.createdAt
+    ),
+  ]
+);
 
 // 15. Reports
 export const reports = pgTable('reports', {
@@ -398,18 +442,22 @@ export const administratorAccounts = pgTable('administrator_accounts', {
 });
 
 // 18. Audit Logs
-export const auditLogs = pgTable('audit_logs', {
-  id: serial('id').primaryKey(),
-  actorUserId: integer('actor_user_id').references(() => users.id, {
-    onDelete: 'set null',
-  }),
-  action: text('action').notNull(),
-  targetType: text('target_type').notNull(),
-  targetId: text('target_id'),
-  metadata: jsonb('metadata').$type<Record<string, unknown>>(),
-  ipAddress: text('ip_address'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: serial('id').primaryKey(),
+    actorUserId: integer('actor_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    action: text('action').notNull(),
+    targetType: text('target_type').notNull(),
+    targetId: text('target_id'),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+    ipAddress: text('ip_address'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('audit_logs_created_idx').on(table.createdAt)]
+);
 
 // Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
@@ -445,18 +493,24 @@ export const conversationsRelations = relations(conversations, ({ one, many }) =
 }));
 
 // 19. Stories (24h campus updates)
-export const stories = pgTable('stories', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  mediaType: text('media_type').notNull().default('image'), // 'image' | 'video' | 'text'
-  mediaUrl: text('media_url'),
-  caption: text('caption').notNull().default(''),
-  accentTone: text('accent_tone').notNull().default('burgundy'), // 'burgundy' | 'rose' | 'ink'
-  expiresAt: timestamp('expires_at').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const stories = pgTable(
+  'stories',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    mediaType: text('media_type').notNull().default('image'), // 'image' | 'video' | 'text'
+    mediaUrl: text('media_url'),
+    caption: text('caption').notNull().default(''),
+    accentTone: text('accent_tone').notNull().default('burgundy'), // 'burgundy' | 'rose' | 'ink'
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('stories_expires_created_idx').on(table.expiresAt, table.createdAt),
+  ]
+);
 
 // 20. Story Views
 export const storyViews = pgTable(
@@ -480,19 +534,23 @@ export const storyViews = pgTable(
 );
 
 // 21. Social Posts
-export const posts = pgTable('posts', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  caption: text('caption').notNull().default(''),
-  mediaType: text('media_type').notNull().default('none'), // 'none' | 'image' | 'video'
-  mediaUrl: text('media_url'),
-  sharedPostId: integer('shared_post_id'),
-  shareCount: integer('share_count').notNull().default(0),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+export const posts = pgTable(
+  'posts',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    caption: text('caption').notNull().default(''),
+    mediaType: text('media_type').notNull().default('none'), // 'none' | 'image' | 'video'
+    mediaUrl: text('media_url'),
+    sharedPostId: integer('shared_post_id'),
+    shareCount: integer('share_count').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('posts_created_at_idx').on(table.createdAt)]
+);
 
 // 22. Post Reactions & Likes
 export const postReactions = pgTable(
@@ -517,52 +575,68 @@ export const postReactions = pgTable(
 );
 
 // 23. Post Comments
-export const postComments = pgTable('post_comments', {
-  id: serial('id').primaryKey(),
-  postId: integer('post_id')
-    .references(() => posts.id, { onDelete: 'cascade' })
-    .notNull(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  body: text('body').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const postComments = pgTable(
+  'post_comments',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('post_comments_post_created_idx').on(table.postId, table.createdAt),
+  ]
+);
 
 // 24. Private Call Session Metadata (No audio/video recordings; participant-only visibility)
-export const callLogs = pgTable('call_logs', {
-  id: serial('id').primaryKey(),
-  conversationId: integer('conversation_id')
-    .references(() => conversations.id, { onDelete: 'cascade' })
-    .notNull(),
-  callerId: integer('caller_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  calleeId: integer('callee_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  callType: text('call_type').notNull().default('audio'), // 'audio' | 'video'
-  status: text('status').notNull().default('ringing'), // 'ringing' | 'active' | 'ended' | 'declined' | 'missed' | 'failed'
-  endReason: text('end_reason'),
-  startedAt: timestamp('started_at').defaultNow().notNull(),
-  connectedAt: timestamp('connected_at'),
-  endedAt: timestamp('ended_at'),
-  durationSec: integer('duration_sec').notNull().default(0),
-});
+export const callLogs = pgTable(
+  'call_logs',
+  {
+    id: serial('id').primaryKey(),
+    conversationId: integer('conversation_id')
+      .references(() => conversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    callerId: integer('caller_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    calleeId: integer('callee_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    callType: text('call_type').notNull().default('audio'), // 'audio' | 'video'
+    status: text('status').notNull().default('ringing'), // 'ringing' | 'active' | 'ended' | 'declined' | 'missed' | 'failed'
+    endReason: text('end_reason'),
+    startedAt: timestamp('started_at').defaultNow().notNull(),
+    connectedAt: timestamp('connected_at'),
+    endedAt: timestamp('ended_at'),
+    durationSec: integer('duration_sec').notNull().default(0),
+  },
+  (table) => [
+    index('call_logs_conv_started_idx').on(table.conversationId, table.startedAt),
+  ]
+);
 
 // 25. Persistent Media Assets (profile photos, stories, posts stored securely in Cloud SQL)
-export const mediaAssets = pgTable('media_assets', {
-  id: serial('id').primaryKey(),
-  storageKey: text('storage_key').notNull().unique(),
-  ownerUserId: integer('owner_user_id').references(() => users.id, {
-    onDelete: 'set null',
-  }),
-  purpose: text('purpose').notNull().default('profile_photo'), // 'profile_photo' | 'story' | 'post'
-  mimeType: text('mime_type').notNull(), // 'image/jpeg' | 'image/png' | 'image/webp'
-  byteSize: integer('byte_size').notNull(),
-  dataBase64: text('data_base64').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const mediaAssets = pgTable(
+  'media_assets',
+  {
+    id: serial('id').primaryKey(),
+    storageKey: text('storage_key').notNull().unique(),
+    ownerUserId: integer('owner_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    purpose: text('purpose').notNull().default('profile_photo'), // 'profile_photo' | 'story' | 'post'
+    mimeType: text('mime_type').notNull(), // 'image/jpeg' | 'image/png' | 'image/webp'
+    byteSize: integer('byte_size').notNull(),
+    dataBase64: text('data_base64').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('media_assets_owner_idx').on(table.ownerUserId)]
+);
 
 // 26. Platform Settings (singleton configuration managed by SUPER_ADMIN)
 export const platformSettings = pgTable('platform_settings', {
@@ -585,14 +659,18 @@ export const platformSettings = pgTable('platform_settings', {
 });
 
 // 27. System Events & Error Log (tracked for SUPER_ADMIN visibility)
-export const systemEvents = pgTable('system_events', {
-  id: serial('id').primaryKey(),
-  level: text('level').notNull().default('info'), // 'info' | 'warn' | 'error'
-  source: text('source').notNull(),
-  message: text('message').notNull(),
-  details: jsonb('details').$type<Record<string, unknown>>(),
-  userId: integer('user_id').references(() => users.id, {
-    onDelete: 'set null',
-  }),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const systemEvents = pgTable(
+  'system_events',
+  {
+    id: serial('id').primaryKey(),
+    level: text('level').notNull().default('info'), // 'info' | 'warn' | 'error'
+    source: text('source').notNull(),
+    message: text('message').notNull(),
+    details: jsonb('details').$type<Record<string, unknown>>(),
+    userId: integer('user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('system_events_created_idx').on(table.createdAt)]
+);

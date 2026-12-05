@@ -120,7 +120,10 @@ export async function requireAuth(
       return next();
     }
 
-    // 2. Fallback: Firebase ID token verification
+    // 2. Fallback: Firebase ID token verification (only when Firebase Admin is configured)
+    if (!adminAuth) {
+      return res.status(401).json({ error: 'Invalid or expired session token.' });
+    }
     try {
       const decoded = await adminAuth.verifyIdToken(token);
       const rows = await db

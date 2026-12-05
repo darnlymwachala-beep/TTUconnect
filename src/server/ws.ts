@@ -73,6 +73,8 @@ async function authenticateSocketToken(token: string): Promise<number | null> {
     }
   }
 
+  if (!adminAuth) return null;
+
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     const rows = await db

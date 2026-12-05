@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, asc, eq, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import {
@@ -148,7 +148,12 @@ router.get('/:id', requireAuth, requireVerifiedStudent, async (req: AuthRequest,
       partnerHasPaid,
     });
 
-    const history = await db
+    const rawLimit = Number(req.query.limit ?? 100);
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(10, Math.floor(rawLimit))) : 100;
+    const rawBeforeId = Number(req.query.beforeId ?? 0);
+    const beforeId = Number.isInteger(rawBeforeId) && rawBeforeId > 0 ? rawBeforeId : null;
+
+    const historyDesc = await db
       .select({
         id: messages.id,
         conversationId: messages.conversationId,
@@ -162,8 +167,16 @@ router.get('/:id', requireAuth, requireVerifiedStudent, async (req: AuthRequest,
         createdAt: messages.createdAt,
       })
       .from(messages)
-      .where(eq(messages.conversationId, conv.id))
-      .orderBy(asc(messages.createdAt));
+      .where(
+        beforeId
+          ? and(eq(messages.conversationId, conv.id), lt(messages.id, beforeId))
+          : eq(messages.conversationId, conv.id)
+      )
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(limit + 1);
+
+    const hasMoreMessages = historyDesc.length > limit;
+    const history = (hasMoreMessages ? historyDesc.slice(0, limit) : historyDesc).reverse();
 
     return res.json({
       conversation: {
@@ -187,6 +200,7 @@ router.get('/:id', requireAuth, requireVerifiedStudent, async (req: AuthRequest,
       },
       messagingState: permission,
       messages: history,
+      hasMoreMessages,
     });
   } catch (err) {
     console.error('Load conversation error:', err);

@@ -138,14 +138,17 @@ export function ProfileSafetyView({
   const [quickStoryCaption, setQuickStoryCaption] = useState('');
   const [publishingStory, setPublishingStory] = useState(false);
 
-  // Password change
+  // Password change & account actions
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
 
   // Safety & transactions
   const [blocks, setBlocks] = useState<Array<{ blockedUserId: number; displayName: string | null }>>([]);
   const [transactions, setTransactions] = useState<PaymentTransaction[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [unblockingUserId, setUnblockingUserId] = useState<number | null>(null);
 
   async function loadMyStories() {
     try {
@@ -435,6 +438,8 @@ export function ProfileSafetyView({
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
+    if (changingPassword) return;
+    setChangingPassword(true);
     setError(null);
     setFeedback(null);
     try {
@@ -447,24 +452,33 @@ export function ProfileSafetyView({
       setNewPassword('');
     } catch (err: any) {
       setError(err.message || 'Password change failed.');
+    } finally {
+      setChangingPassword(false);
     }
   }
 
   async function handleUnblock(targetUserId: number) {
+    if (unblockingUserId === targetUserId) return;
+    setUnblockingUserId(targetUserId);
     try {
       await apiRequest(`/api/safety/block/${targetUserId}`, { method: 'DELETE' });
       setBlocks((prev) => prev.filter((b) => b.blockedUserId !== targetUserId));
     } catch (err: any) {
       setError(err.message || 'Unable to unblock.');
+    } finally {
+      setUnblockingUserId(null);
     }
   }
 
   async function handleDeleteAccount() {
+    if (deletingAccount) return;
+    setDeletingAccount(true);
     try {
       await apiRequest('/api/auth/account', { method: 'DELETE' });
       onAccountDeleted();
     } catch (err: any) {
       setError(err.message || 'Unable to delete account.');
+      setDeletingAccount(false);
     }
   }
 
@@ -757,13 +771,13 @@ export function ProfileSafetyView({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#5C474E] mb-1">University *</label>
+            <label className="block text-xs font-semibold text-[#5C474E] mb-1">University (TTU Exclusive) *</label>
             <input
               type="text"
               required
+              readOnly
               value={university}
-              onChange={(e) => setUniversity(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-[#E7C9D2] text-sm"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[#E7C9D2] bg-[#FFF7F9] text-sm text-[#5C474E]"
             />
           </div>
           <div>
@@ -1007,9 +1021,10 @@ export function ProfileSafetyView({
           />
           <button
             type="submit"
-            className="min-h-[42px] px-4 rounded-xl bg-[#7A1230] text-white text-xs font-semibold"
+            disabled={changingPassword}
+            className="min-h-[42px] px-4 rounded-xl bg-[#7A1230] text-white text-xs font-semibold disabled:opacity-50"
           >
-            Update Password
+            {changingPassword ? 'Updating...' : 'Update Password'}
           </button>
         </form>
 
@@ -1063,10 +1078,11 @@ export function ProfileSafetyView({
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
+              disabled={deletingAccount}
               onClick={handleDeleteAccount}
-              className="min-h-[42px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-semibold"
+              className="min-h-[42px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-semibold disabled:opacity-50"
             >
-              Confirm Permanent Deletion
+              {deletingAccount ? 'Deleting...' : 'Confirm Permanent Deletion'}
             </button>
             <button
               type="button"

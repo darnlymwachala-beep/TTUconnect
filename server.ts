@@ -22,10 +22,20 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Security headers compatible with AI Studio iframe
-  app.use((_req, res, next) => {
+  // Security headers compatible with AI Studio iframe and optional ALLOWED_ORIGIN frontend
+  const allowedOrigin = process.env.ALLOWED_ORIGIN?.trim();
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (allowedOrigin && req.headers.origin === allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      if (req.method === 'OPTIONS') {
+        return res.sendStatus(204);
+      }
+    }
     next();
   });
 

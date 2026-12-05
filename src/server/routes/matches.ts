@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, desc, eq, ne, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import {
   blocks,
@@ -22,69 +22,125 @@ router.get('/', requireAuth, requireVerifiedStudent, async (req: AuthRequest, re
   try {
     const myId = req.currentUser!.id;
 
-    const matchRows = await db
-      .select()
-      .from(matches)
-      .where(or(eq(matches.userLowId, myId), eq(matches.userHighId, myId)))
-      .orderBy(desc(matches.createdAt));
-
-    const blockRows = await db
-      .select()
-      .from(blocks)
-      .where(or(eq(blocks.blockerId, myId), eq(blocks.blockedUserId, myId)));
+    const [matchRows, blockRows] = await Promise.all([
+      db
+        .select()
+        .from(matches)
+        .where(or(eq(matches.userLowId, myId), eq(matches.userHighId, myId)))
+        .orderBy(desc(matches.createdAt)),
+      db
+        .select()
+        .from(blocks)
+        .where(or(eq(blocks.blockerId, myId), eq(blocks.blockedUserId, myId))),
+    ]);
 
     const blockedSet = new Set<number>();
     for (const b of blockRows) {
       blockedSet.add(b.blockerId === myId ? b.blockedUserId : b.blockerId);
     }
 
-    const enriched = [];
-    for (const m of matchRows) {
+    const activeMatchCandidates = matchRows.filter((m) => {
       const partnerId = m.userLowId === myId ? m.userHighId : m.userLowId;
-      if (blockedSet.has(partnerId)) continue;
+      return !blockedSet.has(partnerId);
+    });
 
-      const [partnerUser] = await db
-        .select({ status: users.status, verificationStatus: users.verificationStatus })
+    if (activeMatchCandidates.length === 0) {
+      return res.json({ matches: [] });
+    }
+
+    const partnerIds = Array.from(
+      new Set(
+        activeMatchCandidates.map((m) =>
+          m.userLowId === myId ? m.userHighId : m.userLowId
+        )
+      )
+    );
+    const matchIds = activeMatchCandidates.map((m) => m.id);
+
+    const [partnerUsers, partnerProfiles, convRows, myEntitlements] = await Promise.all([
+      db
+        .select({ id: users.id, status: users.status, verificationStatus: users.verificationStatus })
         .from(users)
-        .where(eq(users.id, partnerId))
-        .limit(1);
-      if (!partnerUser || partnerUser.status !== 'active') continue;
-
-      const [partnerProfile] = await db
+        .where(inArray(users.id, partnerIds)),
+      db
         .select()
         .from(profiles)
-        .where(eq(profiles.userId, partnerId))
-        .limit(1);
-      if (!partnerProfile) continue;
-
-      const [conv] = await db
+        .where(inArray(profiles.userId, partnerIds)),
+      db
         .select()
         .from(conversations)
-        .where(eq(conversations.matchId, m.id))
-        .limit(1);
-      if (!conv) continue;
-
-      const [counter] = await db
-        .select()
-        .from(participantMessageCounters)
-        .where(
-          and(
-            eq(participantMessageCounters.conversationId, conv.id),
-            eq(participantMessageCounters.userId, myId)
-          )
-        )
-        .limit(1);
-
-      const [entitlement] = await db
+        .where(inArray(conversations.matchId, matchIds)),
+      db
         .select()
         .from(paymentEntitlements)
-        .where(
-          and(
-            eq(paymentEntitlements.userLowId, conv.userLowId),
-            eq(paymentEntitlements.userHighId, conv.userHighId)
-          )
-        )
-        .limit(1);
+        .where(or(eq(paymentEntitlements.userLowId, myId), eq(paymentEntitlements.userHighId, myId))),
+    ]);
+
+    const userMap = new Map(partnerUsers.map((u) => [u.id, u]));
+    const profileMap = new Map(partnerProfiles.map((p) => [p.userId, p]));
+    const convByMatchMap = new Map(convRows.map((c) => [c.matchId, c]));
+    const entitlementMap = new Map(
+      myEntitlements.map((e) => [`${e.userLowId}:${e.userHighId}`, e])
+    );
+
+    const convIds = convRows.map((c) => c.id);
+    const [myCounters, unreadGrouped, latestMsgs] = convIds.length
+      ? await Promise.all([
+          db
+            .select()
+            .from(participantMessageCounters)
+            .where(
+              and(
+                inArray(participantMessageCounters.conversationId, convIds),
+                eq(participantMessageCounters.userId, myId)
+              )
+            ),
+          db
+            .select({
+              conversationId: messages.conversationId,
+              unreadCount: sql<number>`COUNT(*)::int`,
+            })
+            .from(messages)
+            .where(
+              and(
+                inArray(messages.conversationId, convIds),
+                ne(messages.senderId, myId),
+                ne(messages.deliveryStatus, 'read')
+              )
+            )
+            .groupBy(messages.conversationId),
+          db
+            .selectDistinctOn([messages.conversationId], {
+              id: messages.id,
+              conversationId: messages.conversationId,
+              senderId: messages.senderId,
+              body: messages.body,
+              createdAt: messages.createdAt,
+            })
+            .from(messages)
+            .where(inArray(messages.conversationId, convIds))
+            .orderBy(messages.conversationId, desc(messages.createdAt), desc(messages.id)),
+        ])
+      : [[], [], []];
+
+    const counterMap = new Map(myCounters.map((c) => [c.conversationId, c]));
+    const unreadMap = new Map(unreadGrouped.map((u) => [u.conversationId, Number(u.unreadCount)]));
+    const lastMsgMap = new Map(latestMsgs.map((msg) => [msg.conversationId, msg]));
+
+    const enriched = [];
+    for (const m of activeMatchCandidates) {
+      const partnerId = m.userLowId === myId ? m.userHighId : m.userLowId;
+      const partnerUser = userMap.get(partnerId);
+      if (!partnerUser || partnerUser.status !== 'active') continue;
+
+      const partnerProfile = profileMap.get(partnerId);
+      if (!partnerProfile) continue;
+
+      const conv = convByMatchMap.get(m.id);
+      if (!conv) continue;
+
+      const counter = counterMap.get(conv.id);
+      const entitlement = entitlementMap.get(`${conv.userLowId}:${conv.userHighId}`);
 
       const isLowUser = myId === conv.userLowId;
       const myHasPaid = Boolean(
@@ -94,29 +150,7 @@ router.get('/', requireAuth, requireVerifiedStudent, async (req: AuthRequest, re
       );
       const myOutgoingCount = counter?.outgoingCount ?? 0;
       const freeQuotaLimit = counter?.freeQuotaLimit ?? conv.freeQuotaLimit ?? FREE_MESSAGE_QUOTA;
-
-      const unreadRows = await db
-        .select({ id: messages.id })
-        .from(messages)
-        .where(
-          and(
-            eq(messages.conversationId, conv.id),
-            ne(messages.senderId, myId),
-            ne(messages.deliveryStatus, 'read')
-          )
-        );
-
-      const [lastMsg] = await db
-        .select({
-          id: messages.id,
-          senderId: messages.senderId,
-          body: messages.body,
-          createdAt: messages.createdAt,
-        })
-        .from(messages)
-        .where(eq(messages.conversationId, conv.id))
-        .orderBy(desc(messages.createdAt))
-        .limit(1);
+      const lastMsg = lastMsgMap.get(conv.id);
 
       enriched.push({
         matchId: m.id,
@@ -127,8 +161,15 @@ router.get('/', requireAuth, requireVerifiedStudent, async (req: AuthRequest, re
         myHasPaid,
         myOutgoingCount,
         freeQuotaLimit,
-        unreadCount: unreadRows.length,
-        lastMessage: lastMsg || null,
+        unreadCount: unreadMap.get(conv.id) ?? 0,
+        lastMessage: lastMsg
+          ? {
+              id: lastMsg.id,
+              senderId: lastMsg.senderId,
+              body: lastMsg.body,
+              createdAt: lastMsg.createdAt,
+            }
+          : null,
         partner: formatPublicProfile(partnerProfile),
       });
     }

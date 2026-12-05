@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import { ShieldCheck, Lock, Sparkles, ArrowRight, Camera, X, RotateCcw } from 'lucide-react';
-import { auth, googleAuthProvider } from '../lib/firebase';
+import { auth, googleAuthProvider, isFirebaseClientConfigured } from '../lib/firebase';
 import { apiRequest, setMemoryAuthToken } from '../lib/api';
 import {
   UploadedPhotoSlot,
@@ -208,6 +208,10 @@ export function LandingAuthView({
   }
 
   async function handleGoogleSignIn() {
+    if (!isFirebaseClientConfigured || !auth || !googleAuthProvider) {
+      setError('Google Sign-In is not configured on this deployment. Please sign in with email and password.');
+      return;
+    }
     setError(null);
     setInfoMessage(null);
     setLoading(true);
@@ -579,20 +583,24 @@ export function LandingAuthView({
                   </button>
                 </form>
 
-                <div className="relative flex items-center py-1">
-                  <div className="flex-grow border-t border-[#F1DCE2]" />
-                  <span className="px-3 text-xs text-[#8A737B]">or</span>
-                  <div className="flex-grow border-t border-[#F1DCE2]" />
-                </div>
+                {isFirebaseClientConfigured && (
+                  <>
+                    <div className="relative flex items-center py-1">
+                      <div className="flex-grow border-t border-[#F1DCE2]" />
+                      <span className="px-3 text-xs text-[#8A737B]">or</span>
+                      <div className="flex-grow border-t border-[#F1DCE2]" />
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={handleGoogleSignIn}
-                  disabled={loading}
-                  className="w-full min-h-[46px] rounded-xl bg-white border border-[#E7C9D2] hover:border-[#7A1230] text-[#1C1014] text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors"
-                >
-                  <span>Continue with Google</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      disabled={loading}
+                      className="w-full min-h-[46px] rounded-xl bg-white border border-[#E7C9D2] hover:border-[#7A1230] text-[#1C1014] text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors"
+                    >
+                      <span>Continue with Google</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
 
@@ -673,14 +681,14 @@ export function LandingAuthView({
 
                   <div>
                     <label className="block text-xs font-semibold text-[#5C474E] mb-1">
-                      University *
+                      University (TTU Exclusive) *
                     </label>
                     <input
                       type="text"
                       required
+                      readOnly
                       value={university}
-                      onChange={(e) => setUniversity(e.target.value)}
-                      className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E7C9D2] text-sm focus:outline-none focus:border-[#7A1230]"
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-[#FFF7F9] border border-[#E7C9D2] text-sm text-[#5C474E] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -692,7 +700,7 @@ export function LandingAuthView({
                       required
                       value={registrationNumber}
                       onChange={(e) => setRegistrationNumber(e.target.value)}
-                      placeholder="e.g. TU01-SC211-0123/2023"
+                      placeholder="TU01-SC211-0123/2023 or BE212-1797/2026"
                       className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E7C9D2] text-sm focus:outline-none focus:border-[#7A1230]"
                     />
                   </div>

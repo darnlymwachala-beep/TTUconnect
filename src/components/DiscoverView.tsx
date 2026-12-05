@@ -49,34 +49,61 @@ export function DiscoverView({
   const [reportTarget, setReportTarget] = useState<StudentProfile | null>(null);
   const [reportReason, setReportReason] = useState('Inappropriate content');
   const [reportDetails, setReportDetails] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
+  const [blockingUserId, setBlockingUserId] = useState<number | null>(null);
+  const [hasMoreProfiles, setHasMoreProfiles] = useState(false);
+  const [totalAvailableCount, setTotalAvailableCount] = useState(0);
+  const [fetchingMore, setFetchingMore] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
-  async function loadFeed() {
+  async function loadFeed(append = false) {
     if (verificationStatus !== 'verified') {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (append) {
+      if (fetchingMore) return;
+      setFetchingMore(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const qs = new URLSearchParams();
+      qs.set('limit', '25');
+      qs.set('offset', '0');
       if (prefFilter !== 'All') qs.set('preference', prefFilter);
       if (interestFilter !== 'All') qs.set('interest', interestFilter);
-      const res = await apiRequest<{ profiles: StudentProfile[]; discoveryDisabled?: boolean }>(
-        `/api/discovery?${qs.toString()}`
-      );
+      const res = await apiRequest<{
+        profiles: StudentProfile[];
+        totalCount?: number;
+        hasMore?: boolean;
+        discoveryDisabled?: boolean;
+      }>(`/api/discovery?${qs.toString()}`);
       setDiscoveryDisabled(Boolean(res.discoveryDisabled));
-      setProfiles(res.profiles);
-      setActivePhotoIndex(0);
+      setHasMoreProfiles(Boolean(res.hasMore));
+      setTotalAvailableCount(res.totalCount ?? res.profiles.length);
+      if (append) {
+        setProfiles((prev) => {
+          const seen = new Set(prev.map((p) => p.userId));
+          return [...prev, ...res.profiles.filter((p) => !seen.has(p.userId))];
+        });
+      } else {
+        setProfiles(res.profiles);
+        setActivePhotoIndex(0);
+      }
     } catch (err: any) {
-      setError(err.message || 'Unable to load student profiles.');
+      if (!append) {
+        setError(err.message || 'Unable to load student profiles.');
+      }
     } finally {
       setLoading(false);
+      setFetchingMore(false);
     }
   }
 
   useEffect(() => {
-    loadFeed();
+    loadFeed(false);
   }, [verificationStatus, prefFilter, interestFilter]);
 
   const current = profiles[0] || null;
@@ -96,9 +123,15 @@ export function DiscoverView({
         body: JSON.stringify({ targetUserId: current.userId, decision }),
       });
 
+      const remainingCount = profiles.length - 1;
       setProfiles((prev) => prev.slice(1));
+      setTotalAvailableCount((cnt) => Math.max(0, cnt - 1));
       setActivePhotoIndex(0);
       setInspectedProfile(null);
+
+      if (hasMoreProfiles && remainingCount <= 3) {
+        void loadFeed(true);
+      }
 
       if (res.matched && res.conversationId) {
         setMatchBanner({
@@ -115,6 +148,8 @@ export function DiscoverView({
   }
 
   async function handleBlock(user: StudentProfile) {
+    if (blockingUserId === user.userId) return;
+    setBlockingUserId(user.userId);
     try {
       await apiRequest('/api/safety/block', {
         method: 'POST',
@@ -125,12 +160,15 @@ export function DiscoverView({
       setActionFeedback(`${user.displayName} has been blocked.`);
     } catch (err: any) {
       setError(err.message || 'Unable to block user.');
+    } finally {
+      setBlockingUserId(null);
     }
   }
 
   async function handleReportSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!reportTarget) return;
+    if (!reportTarget || submittingReport) return;
+    setSubmittingReport(true);
     try {
       await apiRequest('/api/safety/report', {
         method: 'POST',
@@ -145,6 +183,8 @@ export function DiscoverView({
       setReportDetails('');
     } catch (err: any) {
       setError(err.message || 'Unable to submit report.');
+    } finally {
+      setSubmittingReport(false);
     }
   }
 
@@ -185,7 +225,7 @@ export function DiscoverView({
         <div>
           <h2 className="font-display text-2xl font-bold text-[#1C1014]">Discover</h2>
           <p className="text-xs text-[#5C474E]">
-            {profiles.length} verified TTU students nearby
+            {Math.max(profiles.length, totalAvailableCount)} verified TTU students nearby
             {prefFilter !== 'All' || interestFilter !== 'All'
               ? ` · Filtered by ${[prefFilter !== 'All' ? prefFilter : null, interestFilter !== 'All' ? interestFilter : null].filter(Boolean).join(', ')}`
               : ''}
@@ -331,7 +371,7 @@ export function DiscoverView({
             )}
             <button
               type="button"
-              onClick={loadFeed}
+              onClick={() => loadFeed(false)}
               className="min-h-[44px] px-4 rounded-2xl border border-[#E7C9D2] bg-white text-xs font-semibold text-[#5C474E] inline-flex items-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -359,6 +399,7 @@ export function DiscoverView({
                 <img
                   src={galleryPhotos[activePhotoIndex] || galleryPhotos[0]}
                   alt={current.displayName}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
@@ -487,8 +528,9 @@ export function DiscoverView({
                 </button>
                 <button
                   type="button"
+                  disabled={blockingUserId === current.userId}
                   onClick={() => handleBlock(current)}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#DC2626]"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#DC2626] disabled:opacity-50"
                 >
                   <Ban className="w-4 h-4" />
                   <span>Block</span>
@@ -564,9 +606,10 @@ export function DiscoverView({
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[44px] rounded-xl bg-[#7A1230] text-white text-sm font-semibold"
+                disabled={submittingReport}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#7A1230] text-white text-sm font-semibold disabled:opacity-50"
               >
-                Submit Report
+                {submittingReport ? 'Submitting...' : 'Submit Report'}
               </button>
             </div>
           </form>
